@@ -148,105 +148,6 @@ def cmd_search(args):
 
 
 # ===================== SESSION 3 =====================
-def split_child(f, h, parent, i, child):
-    """Split full `child` (parent.children[i]). Holds at most 3 nodes: parent, child, new."""
-    t = MIN_DEGREE
-    new_id = h.next_block                      # id alloc_node will hand out below
-    if not child.is_leaf():
-        for cid in child.children[t:2 * t]:    # re-parent moved children, one at a time
-            g = read_node(f, cid)
-            g.parent = new_id
-            write_node(f, g)
-    new = alloc_node(f, h, parent.block_id)
-    new.num = t - 1
-    new.keys[:t - 1] = child.keys[t:]
-    new.values[:t - 1] = child.values[t:]
-    new.children[:t] = child.children[t:2 * t]
-    mid_k, mid_v = child.keys[t - 1], child.values[t - 1]
-    for j in range(t - 1, MAX_KEYS):
-        child.keys[j] = child.values[j] = 0
-    for j in range(t, MAX_CHILDREN):
-        child.children[j] = 0
-    child.num = t - 1
-    for j in range(parent.num, i, -1):         # make room in parent
-        parent.keys[j], parent.values[j] = parent.keys[j - 1], parent.values[j - 1]
-    for j in range(parent.num + 1, i + 1, -1):
-        parent.children[j] = parent.children[j - 1]
-    parent.keys[i], parent.values[i] = mid_k, mid_v
-    parent.children[i + 1] = new.block_id
-    parent.num += 1
-    write_node(f, child)
-    write_node(f, new)
-    write_node(f, parent)
-
-
-def insert_nonfull(f, h, node, key, value):
-    while True:                                # loop, not recursion: parent is dropped each step
-        i = node.num
-        if node.is_leaf():
-            while i > 0 and key < node.keys[i - 1]:
-                node.keys[i], node.values[i] = node.keys[i - 1], node.values[i - 1]
-                i -= 1
-            node.keys[i], node.values[i] = key, value
-            node.num += 1
-            write_node(f, node)
-            return
-        while i > 0 and key < node.keys[i - 1]:
-            i -= 1
-        child = read_node(f, node.children[i])
-        if child.num == MAX_KEYS:
-            split_child(f, h, node, i, child)
-            if key > node.keys[i]:
-                child = read_node(f, node.children[i + 1])
-        node = child
-
-
-def btree_insert(f, h, key, value):
-    if h.root == 0:
-        root = alloc_node(f, h)
-        root.keys[0], root.values[0], root.num = key, value, 1
-        write_node(f, root)
-        h.root = root.block_id
-        write_header(f, h)
-        return
-    root = read_node(f, h.root)
-    if root.num == MAX_KEYS:                   # only way the tree grows taller
-        s = alloc_node(f, h)
-        s.children[0] = root.block_id
-        root.parent = s.block_id
-        h.root = s.block_id
-        write_header(f, h)
-        split_child(f, h, s, 0, root)
-        root = s
-    insert_nonfull(f, h, root, key, value)
-
-
-def cmd_insert(args):
-    if len(args) != 3:
-        die("usage: project3 insert <index file> <key> <value>")
-    f, h = open_index(args[0])
-    key, value = to_u64(args[1], "key"), to_u64(args[2], "value")
-    if btree_search(f, h, key) is not None:
-        f.close()
-        die(f"key {key} already exists")
-    btree_insert(f, h, key, value)
-    f.close()
-
-
-# ===================== DISPATCH =====================
-COMMANDS = {"create": cmd_create, "search": cmd_search, "insert": cmd_insert}
-
-
-def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
-        die("usage: project3 <" + "|".join(COMMANDS) + "> ...")
-    COMMANDS[sys.argv[1]](sys.argv[2:])
-
-
-if __name__ == "__main__":
-    main()
-
-# ===================== SESSION 3 =====================
 def split_child(f, h, x, i):
     """Split x's full child i. Holds at most x, y, z (3 nodes)."""
     t = MIN_DEGREE
@@ -365,3 +266,88 @@ def cmd_insert(args):
     f.close()
     if not ok:
         die(f"key {key} already exists")
+
+
+# ===================== SESSION 4 =====================
+def traverse(f, block_id, visit):
+    """In-order walk. Re-reads the node each step so only 1 node is held at a time."""
+    node = read_node(f, block_id)
+    num, leaf = node.num, node.is_leaf()
+    del node
+    for i in range(num + 1):
+        if not leaf:
+            child_id = read_node(f, block_id).children[i]
+            traverse(f, child_id, visit)
+        if i < num:
+            n = read_node(f, block_id)
+            k, v = n.keys[i], n.values[i]
+            del n
+            visit(k, v)
+
+
+def cmd_print(args):
+    if len(args) != 1:
+        die("usage: project3 print <index file>")
+    f, h = open_index(args[0])
+    if h.root != 0:
+        traverse(f, h.root, lambda k, v: print(f"{k},{v}"))
+    f.close()
+
+
+def cmd_extract(args):
+    if len(args) != 2:
+        die("usage: project3 extract <index file> <output csv>")
+    f, h = open_index(args[0])
+    out_path = args[1]
+    if os.path.exists(out_path):
+        f.close()
+        die(f"'{out_path}' already exists")
+    with open(out_path, "x") as out:
+        if h.root != 0:
+            traverse(f, h.root, lambda k, v: out.write(f"{k},{v}\n"))
+    f.close()
+
+
+def cmd_load(args):
+    if len(args) != 2:
+        die("usage: project3 load <index file> <csv file>")
+    f, h = open_index(args[0])
+    csv_path = args[1]
+    if not os.path.isfile(csv_path):
+        f.close()
+        die(f"csv file '{csv_path}' does not exist")
+    with open(csv_path) as csv:
+        for line_no, line in enumerate(csv, 1):
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(",")
+            if len(parts) != 2:
+                f.close()
+                die(f"line {line_no} of '{csv_path}' is not a key,value pair")
+            key = to_u64(parts[0].strip(), "key")
+            value = to_u64(parts[1].strip(), "value")
+            if not btree_insert(f, h, key, value):
+                print(f"Warning: key {key} already exists, skipped (line {line_no})", file=sys.stderr)
+    f.close()
+
+
+# ===================== DISPATCH =====================
+COMMANDS = {
+    "create": cmd_create,
+    "search": cmd_search,
+    "insert": cmd_insert,
+    "load": cmd_load,
+    "print": cmd_print,
+    "extract": cmd_extract,
+}
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        die("usage: project3 <" + "|".join(COMMANDS) + "> ...")
+    COMMANDS[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()
