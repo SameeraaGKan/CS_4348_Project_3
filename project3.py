@@ -147,8 +147,94 @@ def cmd_search(args):
     print(f"{key},{value}")
 
 
+# ===================== SESSION 3 =====================
+def split_child(f, h, parent, i, child):
+    """Split full `child` (parent.children[i]). Holds at most 3 nodes: parent, child, new."""
+    t = MIN_DEGREE
+    new_id = h.next_block                      # id alloc_node will hand out below
+    if not child.is_leaf():
+        for cid in child.children[t:2 * t]:    # re-parent moved children, one at a time
+            g = read_node(f, cid)
+            g.parent = new_id
+            write_node(f, g)
+    new = alloc_node(f, h, parent.block_id)
+    new.num = t - 1
+    new.keys[:t - 1] = child.keys[t:]
+    new.values[:t - 1] = child.values[t:]
+    new.children[:t] = child.children[t:2 * t]
+    mid_k, mid_v = child.keys[t - 1], child.values[t - 1]
+    for j in range(t - 1, MAX_KEYS):
+        child.keys[j] = child.values[j] = 0
+    for j in range(t, MAX_CHILDREN):
+        child.children[j] = 0
+    child.num = t - 1
+    for j in range(parent.num, i, -1):         # make room in parent
+        parent.keys[j], parent.values[j] = parent.keys[j - 1], parent.values[j - 1]
+    for j in range(parent.num + 1, i + 1, -1):
+        parent.children[j] = parent.children[j - 1]
+    parent.keys[i], parent.values[i] = mid_k, mid_v
+    parent.children[i + 1] = new.block_id
+    parent.num += 1
+    write_node(f, child)
+    write_node(f, new)
+    write_node(f, parent)
+
+
+def insert_nonfull(f, h, node, key, value):
+    while True:                                # loop, not recursion: parent is dropped each step
+        i = node.num
+        if node.is_leaf():
+            while i > 0 and key < node.keys[i - 1]:
+                node.keys[i], node.values[i] = node.keys[i - 1], node.values[i - 1]
+                i -= 1
+            node.keys[i], node.values[i] = key, value
+            node.num += 1
+            write_node(f, node)
+            return
+        while i > 0 and key < node.keys[i - 1]:
+            i -= 1
+        child = read_node(f, node.children[i])
+        if child.num == MAX_KEYS:
+            split_child(f, h, node, i, child)
+            if key > node.keys[i]:
+                child = read_node(f, node.children[i + 1])
+        node = child
+
+
+def btree_insert(f, h, key, value):
+    if h.root == 0:
+        root = alloc_node(f, h)
+        root.keys[0], root.values[0], root.num = key, value, 1
+        write_node(f, root)
+        h.root = root.block_id
+        write_header(f, h)
+        return
+    root = read_node(f, h.root)
+    if root.num == MAX_KEYS:                   # only way the tree grows taller
+        s = alloc_node(f, h)
+        s.children[0] = root.block_id
+        root.parent = s.block_id
+        h.root = s.block_id
+        write_header(f, h)
+        split_child(f, h, s, 0, root)
+        root = s
+    insert_nonfull(f, h, root, key, value)
+
+
+def cmd_insert(args):
+    if len(args) != 3:
+        die("usage: project3 insert <index file> <key> <value>")
+    f, h = open_index(args[0])
+    key, value = to_u64(args[1], "key"), to_u64(args[2], "value")
+    if btree_search(f, h, key) is not None:
+        f.close()
+        die(f"key {key} already exists")
+    btree_insert(f, h, key, value)
+    f.close()
+
+
 # ===================== DISPATCH =====================
-COMMANDS = {"create": cmd_create, "search": cmd_search}
+COMMANDS = {"create": cmd_create, "search": cmd_search, "insert": cmd_insert}
 
 
 def main():
@@ -159,3 +245,123 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# ===================== SESSION 3 =====================
+def split_child(f, h, x, i):
+    """Split x's full child i. Holds at most x, y, z (3 nodes)."""
+    t = MIN_DEGREE
+    y = read_node(f, x.children[i])
+    z = alloc_node(f, h, parent=x.block_id)
+
+    # top t-1 keys/values of y move to z
+    z.num = t - 1
+    for j in range(t - 1):
+        z.keys[j] = y.keys[j + t]
+        z.values[j] = y.values[j + t]
+    if not y.is_leaf():
+        for j in range(t):
+            z.children[j] = y.children[j + t]
+
+    mid_key, mid_val = y.keys[t - 1], y.values[t - 1]
+
+    # clear the moved slots in y
+    for j in range(t - 1, MAX_KEYS):
+        y.keys[j] = 0
+        y.values[j] = 0
+    for j in range(t, MAX_CHILDREN):
+        y.children[j] = 0
+    y.num = t - 1
+
+    # make room in x for z and the middle key
+    for j in range(x.num, i, -1):
+        x.children[j + 1] = x.children[j]
+    x.children[i + 1] = z.block_id
+    for j in range(x.num - 1, i - 1, -1):
+        x.keys[j + 1] = x.keys[j]
+        x.values[j + 1] = x.values[j]
+    x.keys[i] = mid_key
+    x.values[i] = mid_val
+    x.num += 1
+
+    write_node(f, y)
+    write_node(f, z)
+    write_node(f, x)
+
+    # children that moved to z need their parent pointer updated
+    moved = [c for c in z.children[:z.num + 1] if c != 0]
+    z_id = z.block_id
+    del y, z                                    # back down to just x
+    for cid in moved:
+        c = read_node(f, cid)
+        c.parent = z_id
+        write_node(f, c)
+
+
+def insert_nonfull(f, h, x, key, value):
+    while True:
+        i = x.num - 1
+        if x.is_leaf():
+            while i >= 0 and key < x.keys[i]:
+                x.keys[i + 1] = x.keys[i]
+                x.values[i + 1] = x.values[i]
+                i -= 1
+            x.keys[i + 1] = key
+            x.values[i + 1] = value
+            x.num += 1
+            write_node(f, x)
+            return
+
+        while i >= 0 and key < x.keys[i]:
+            i -= 1
+        i += 1
+        child = read_node(f, x.children[i])
+        if child.num == MAX_KEYS:
+            del child
+            split_child(f, h, x, i)
+            if key > x.keys[i]:
+                i += 1
+            child = read_node(f, x.children[i])
+        x = child                               # old x is dropped
+
+
+def btree_insert(f, h, key, value):
+    """Returns False if the key already exists."""
+    if btree_search(f, h, key) is not None:
+        return False
+
+    if h.root == 0:
+        root = alloc_node(f, h)
+        root.num = 1
+        root.keys[0] = key
+        root.values[0] = value
+        write_node(f, root)
+        h.root = root.block_id
+        write_header(f, h)
+        return True
+
+    root = read_node(f, h.root)
+    if root.num == MAX_KEYS:
+        s = alloc_node(f, h)
+        s.children[0] = root.block_id
+        root.parent = s.block_id
+        write_node(f, root)
+        del root
+        h.root = s.block_id
+        write_header(f, h)
+        split_child(f, h, s, 0)
+        insert_nonfull(f, h, s, key, value)
+    else:
+        insert_nonfull(f, h, root, key, value)
+    return True
+
+
+def cmd_insert(args):
+    if len(args) != 3:
+        die("usage: project3 insert <index file> <key> <value>")
+    f, h = open_index(args[0])
+    key = to_u64(args[1], "key")
+    value = to_u64(args[2], "value")
+    ok = btree_insert(f, h, key, value)
+    f.close()
+    if not ok:
+        die(f"key {key} already exists")
