@@ -302,7 +302,7 @@ def cmd_extract(args):
     if os.path.exists(out_path):
         f.close()
         die(f"'{out_path}' already exists")
-    with open(out_path, "x") as out:
+    with open(out_path, "x", newline="") as out:
         if h.root != 0:
             traverse(f, h.root, lambda k, v: out.write(f"{k},{v}\n"))
     f.close()
