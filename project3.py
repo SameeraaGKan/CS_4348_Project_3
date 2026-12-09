@@ -344,9 +344,12 @@ COMMANDS = {
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
-        die("usage: project3 <" + "|".join(COMMANDS) + "> ...")
-    COMMANDS[sys.argv[1]](sys.argv[2:])
+    if len(sys.argv) < 2:
+        die("usage: project3 <create|insert|search|load|print|extract> ...")
+    cmd = sys.argv[1]
+    if cmd not in COMMANDS:
+        die(f"unknown command '{cmd}'")
+    COMMANDS[cmd](sys.argv[2:])
 
 
 if __name__ == "__main__":

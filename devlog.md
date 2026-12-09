@@ -24,3 +24,8 @@ I wrote the SESSION 4 section of project3.py: `traverse`, `cmd_print`, `cmd_extr
 
 To test it, I made a CSV of 5000 random keys plus one repeated key at the end, loaded it, and ran `print`. The output matched the CSV sorted by key, byte for byte. `extract` produced an identical file, and running it again onto the same file name was refused with `Error: 'out.csv' already exists`. The repeated key was skipped with a warning on line 5001.
 
+## Entry 5 - 2026-12-08 - 8pm
+
+For the last session I focused on testing and wrapping up. There is no reference build or grader `testing.sh` in this folder, so I couldn't compare against the reference. I tested the edge cases by hand instead. Printing an empty tree gives no output and exits cleanly. I loaded the keys 1 to 2000 in order, which forces a lot of splits down the right edge of the tree, and `print` matched the input exactly, with `search` finding both ends. Bad input is rejected with a clear error each time: a non-integer key, a negative key, a value over 64 bits, a missing argument, a missing index file, a missing CSV, a malformed CSV line, a file that isn't an index, and an unknown command.
+
+One thing still needs checking. I reject duplicate keys with an error, and `load` warns and skips them. If the reference overwrites the value instead, `btree_insert` needs to change to match. I haven't been able to confirm that, so it's the main open risk. The remaining steps are the final reflection, a commit, `git status`, and zipping the folder with `.git`.
